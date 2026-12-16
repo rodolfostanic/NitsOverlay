@@ -1,0 +1,79 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v3.0.0)"
+        required: true
+        default: "v3.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Release NitsOverlay
+    runs-on: macos-26
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build NitsOverlay.app
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          APP="dist/NitsOverlay.app"
+          ID="br.com.stanic.NitsOverlay"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+
+          cp AppIcon.icns "$APP/Contents/Resources/"
+
+          cat > "$APP/Contents/Info.plist" << EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>CFBundleExecutable</key><string>NitsOverlay</string>
+              <key>CFBundleIdentifier</key><string>$ID</string>
+              <key>CFBundleName</key><string>NitsOverlay</string>
+              <key>CFBundleShortVersionString</key><string>$VERSION</string>
+              <key>CFBundlePackageType</key><string>APPL</string>
+              <key>CFBundleIconFile</key><string>AppIcon</string>
+              <key>LSUIElement</key><true/>
+          </dict>
+          </plist>
+          EOF
+
+          swiftc -O NitsOverlay.swift -o "$APP/Contents/MacOS/NitsOverlay"
+          codesign --force --deep --sign - "$APP"
+
+      - name: Package zip archive
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent dist/NitsOverlay.app "NitsOverlay-${VERSION}.zip"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: NitsOverlay ${{ steps.version.outputs.tag }}
+          files: NitsOverlay-${{ steps.version.outputs.version }}.zip
+          generate_release_notes: true
